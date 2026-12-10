@@ -375,6 +375,59 @@ class EntitySource:
         images.sort(key=lambda x: (x["position"] is None, x["position"] or 0))
         return images
 
+    async def get_thumbnails_for_uris(self, uris) -> dict[str, str]:
+        """One image URL per resource, found like :meth:`get_images` but for many at once.
+
+        Paths are tried in order (the resource itself first, then ``image_paths``); the first
+        image found wins. IIIF services get ``iiif_image_suffix``.
+        """
+        s = self.settings
+        uri_list = sorted({u for u in uris if _is_iri(u)})
+        if (
+            not s.fetch_images
+            or not uri_list
+            or not (s.image_predicates or s.iiif_image_predicates)
+        ):
+            return {}
+        img_preds, iiif_preds = _values(s.image_predicates), _values(s.iiif_image_predicates)
+        found: dict[str, str] = {}
+        for path in [[]] + list(s.image_paths or []):
+            missing = [u for u in uri_list if u not in found]
+            if not missing:
+                break
+            chain, node = [], "?s"
+            for idx, predicate in enumerate(path):
+                nxt = f"?n{idx}"
+                if predicate.startswith("^"):
+                    chain.append(f"{nxt} {_iri(predicate[1:])} {node} .")
+                else:
+                    chain.append(f"{node} {_iri(predicate)} {nxt} .")
+                node = nxt
+            size = max(1, s.label_batch_size)
+            for i in range(0, len(missing), size):
+                query = (
+                    "SELECT ?s ?imgUrl ?iiifService WHERE {\n"
+                    f"  VALUES ?s {{ {_values(missing[i : i + size])} }}\n"
+                    f"  {' '.join(chain)}\n"
+                    f"  {{ {node} ?ip ?imgUrl . VALUES ?ip {{ {img_preds} }} }}\n"
+                    f"  UNION {{ {node} ?sp ?iiifService . VALUES ?sp {{ {iiif_preds} }} }}\n"
+                    "}"
+                )
+                try:
+                    rows = await self.client.bindings(self.profile, query)
+                except SparqlError as exc:
+                    log.warning("Thumbnail lookup failed: %s", exc)
+                    continue
+                for row in rows:
+                    subject = row.get("s", {}).get("value")
+                    url = row.get("imgUrl", {}).get("value")
+                    service = row.get("iiifService", {}).get("value")
+                    if service and not url:
+                        url = service.rstrip("/") + s.iiif_image_suffix
+                    if subject and url and subject not in found:
+                        found[subject] = url
+        return found
+
     # -- one predicate, page by page (the graph view's "+N" nodes) -------------------------
     async def get_predicate_page(
         self, id_uri: str, predicate: str, direction: str, limit: int

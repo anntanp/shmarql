@@ -30,7 +30,9 @@
   Edge labels show only for the hovered or selected node (`graph_edge_labels: always` shows
   them all), hovering a node fades everything but its direct neighbours, literals of expanded
   nodes stay hidden unless "…also of expanded nodes" is ticked, **Tidy up** re-lays out what
-  is on screen, and **Export PNG** saves the whole graph.
+  is on screen, and **Export PNG** saves the whole graph. Selecting an object (by default an
+  `edm:ProvidedCHO`, `graph_thumbnail_classes`) shows its image in the details panel, found
+  like the entity page's images.
 
 ## Fixed
 
